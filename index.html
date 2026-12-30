@@ -123,6 +123,35 @@
 
   .foot{margin:18px 4px 0;text-align:center;font-size:12.5px;color:#8b98a6;font-weight:600}
 
+  /* actions */
+  .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .act{
+    font-family:inherit;font-size:13.5px;font-weight:800;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;gap:7px;
+    background:#fff;color:var(--navy-2);border:1.5px solid #d7e2ee;border-radius:12px;padding:13px 6px;
+  }
+  .act:active{background:#eef3f9}
+  .act svg{width:17px;height:17px;flex:0 0 17px}
+  .act[disabled]{opacity:.55;cursor:default}
+
+  /* image preview */
+  .sheet{position:fixed;inset:0;background:rgba(11,31,61,.62);display:none;align-items:center;justify-content:center;padding:14px;z-index:60}
+  .sheet.show{display:flex}
+  .sheet-in{background:#fff;border-radius:18px;width:100%;max-width:520px;max-height:94vh;display:flex;flex-direction:column;overflow:hidden}
+  .sheet-top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .sheet-top b{font-size:14px;font-weight:900;color:var(--ink)}
+  .sheet-x{font-family:inherit;font-size:12.5px;font-weight:800;color:var(--muted);background:#f1f4f8;border:0;border-radius:9px;padding:7px 12px;cursor:pointer}
+  .sheet-body{padding:12px 14px;overflow:auto;background:#f4efec}
+  .sheet-body img{display:block;width:100%;height:auto;border-radius:10px;box-shadow:0 4px 14px rgba(16,32,52,.14)}
+  .sheet-actions{display:flex;gap:8px;padding:12px 14px 8px}
+  .sheet-actions button,.sheet-actions a{
+    flex:1;font-family:inherit;font-size:14px;font-weight:800;text-decoration:none;text-align:center;
+    border-radius:11px;padding:13px 10px;cursor:pointer;border:0;
+  }
+  .sheet-actions .primary{background:linear-gradient(135deg,#123863,#17457a);color:#fff}
+  .sheet-actions .ghost{background:#eef3f9;color:var(--navy-2);border:1px solid #d7e2ee}
+  .sheet-hint{margin:0 14px 12px;font-size:11.5px;color:#8b98a6;font-weight:600;text-align:center}
+
   /* toast */
   .toast{
     position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);
@@ -149,9 +178,34 @@
   <div class="tabs" id="tabs" role="tablist" aria-label="اختيار البنك"></div>
 
   <section class="card" id="card" role="tabpanel" aria-live="polite"></section>
+  <div class="actions">
+    <button class="act" id="imgOne" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="M21 15l-5-5L5 21"/></svg>
+      صورة البنك
+    </button>
+    <button class="act" id="imgAll" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2.5"/><path d="M7 3h10"/></svg>
+      صورة الأربعة بنوك
+    </button>
+  </div>
 
   <p class="foot">يرجى التأكد من اسم صاحب الحساب قبل التحويل.</p>
 </main>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="معاينة الصورة">
+  <div class="sheet-in">
+    <div class="sheet-top">
+      <b id="sheetTitle">معاينة الصورة</b>
+      <button class="sheet-x" id="sheetClose" type="button">إغلاق</button>
+    </div>
+    <div class="sheet-body"><img id="sheetImg" alt="صورة بيانات التحويل"></div>
+    <div class="sheet-actions">
+      <button class="primary" id="sheetShare" type="button" hidden>مشاركة</button>
+      <a class="ghost" id="sheetDl" download>تحميل الصورة</a>
+    </div>
+    <p class="sheet-hint">لو التحميل مش شغال، اضغط مطوّلاً على الصورة واختار «حفظ الصورة».</p>
+  </div>
+</div>
 
 <div class="toast" id="toast" role="status" aria-live="polite">تم النسخ</div>
 
@@ -278,6 +332,282 @@ function renderCard(){
   cardEl.appendChild(head);
   cardEl.appendChild(body);
 }
+
+/* ===== صورة بيانات التحويل (PNG) ===== */
+const IMG_FONT = 'Cairo,"Segoe UI",Tahoma,Arial,sans-serif';
+const sheetEl = document.getElementById('sheet');
+const sheetImg = document.getElementById('sheetImg');
+const sheetTitle = document.getElementById('sheetTitle');
+const sheetShare = document.getElementById('sheetShare');
+const sheetDl = document.getElementById('sheetDl');
+const imgOneBtn = document.getElementById('imgOne');
+const imgAllBtn = document.getElementById('imgAll');
+let sheetUrl = null;
+let lastFile = null;
+const logoCache = {};
+
+function loadLogo(src){
+  if (logoCache[src]) return logoCache[src];
+  logoCache[src] = new Promise(resolve => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => resolve(null);
+    im.src = src;
+  });
+  return logoCache[src];
+}
+
+function roundRect(ctx, x, y, w, h, r){
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function arText(ctx, text, x, y, size, weight, color, align){
+  ctx.direction = 'rtl';
+  ctx.textAlign = align || 'right';
+  ctx.textBaseline = 'middle';
+  ctx.font = weight + ' ' + size + 'px ' + IMG_FONT;
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function numText(ctx, text, x, y, size, weight, color, spacing){
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.font = weight + ' ' + size + 'px ' + IMG_FONT;
+  ctx.fillStyle = color;
+  const canSpace = 'letterSpacing' in ctx;
+  if (canSpace) ctx.letterSpacing = (spacing || 0) + 'px';
+  ctx.fillText(text, x, y);
+  if (canSpace) ctx.letterSpacing = '0px';
+}
+
+function drawHeader(ctx, W, pad, h){
+  const g = ctx.createLinearGradient(pad, pad, W - pad, pad + h);
+  g.addColorStop(0, '#0b1f3d');
+  g.addColorStop(0.6, '#123863');
+  g.addColorStop(1, '#17457a');
+  roundRect(ctx, pad, pad, W - 2 * pad, h, 34);
+  ctx.fillStyle = g;
+  ctx.fill();
+  const cx = W / 2;
+  arText(ctx, 'شركة القرشي لمستلزمات المطابخ والألوميتال', cx, pad + h * 0.20, h * 0.112, '700', '#a9c4e2', 'center');
+  const oy = pad + h * 0.335;
+  ctx.strokeStyle = '#3d6391';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - 160, oy);
+  ctx.lineTo(cx - 28, oy);
+  ctx.moveTo(cx + 28, oy);
+  ctx.lineTo(cx + 160, oy);
+  ctx.stroke();
+  ctx.save();
+  ctx.translate(cx, oy);
+  ctx.rotate(Math.PI / 4);
+  ctx.strokeStyle = '#c9a227';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(-9, -9, 18, 18);
+  ctx.restore();
+  arText(ctx, 'حسابات التحويل', cx, pad + h * 0.60, h * 0.24, '900', '#ffffff', 'center');
+  arText(ctx, 'بيانات الحسابات البنكية والمحافظ الإلكترونية', cx, pad + h * 0.84, h * 0.095, '600', '#b9cbe0', 'center');
+}
+
+function drawBankCard(ctx, acc, logo, x, y, w, h, k){
+  roundRect(ctx, x, y, w, h, 30);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#e3e8ee';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const hh = Math.round(h * 0.30);
+  const pad = Math.round(w * 0.045);
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 30);
+  ctx.clip();
+  const g = ctx.createLinearGradient(x, y, x + w, y + hh);
+  g.addColorStop(0, '#0b1f3d');
+  g.addColorStop(1, '#123863');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, hh);
+  ctx.restore();
+
+  const box = Math.round(hh * 0.62);
+  const lx = x + pad;
+  const ly = y + Math.round((hh - box) / 2);
+  roundRect(ctx, lx, ly, box, box, 12);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  if (logo){
+    const ir = Math.min(box * 0.82 / logo.width, box * 0.82 / logo.height);
+    const iw = logo.width * ir;
+    const ih = logo.height * ir;
+    ctx.drawImage(logo, lx + (box - iw) / 2, ly + (box - ih) / 2, iw, ih);
+  }
+
+  const rx = x + w - pad;
+  const maxW = w - pad * 2 - box - Math.round(pad * 0.7);
+  let nameSize = Math.round(w * 0.044 * k);
+  ctx.direction = 'rtl';
+  ctx.font = '900 ' + nameSize + 'px ' + IMG_FONT;
+  while (nameSize > 18 && ctx.measureText(acc.name).width > maxW){ nameSize -= 1; ctx.font = '900 ' + nameSize + 'px ' + IMG_FONT; }
+  arText(ctx, acc.name, rx, y + hh * 0.38, nameSize, '900', '#ffffff');
+
+  let enSize = Math.round(w * 0.020 * k);
+  const canSpace = 'letterSpacing' in ctx;
+  if (canSpace) ctx.letterSpacing = '1.6px';
+  ctx.direction = 'ltr';
+  ctx.font = '700 ' + enSize + 'px ' + IMG_FONT;
+  while (enSize > 10 && ctx.measureText(acc.en).width > maxW){ enSize -= 1; ctx.font = '700 ' + enSize + 'px ' + IMG_FONT; }
+  if (canSpace) ctx.letterSpacing = '0px';
+  numText(ctx, acc.en, rx, y + hh * 0.72, enSize, '700', '#9fbcdd', 1.6);
+
+  const bh = h - hh;
+  arText(ctx, 'اسم صاحب الحساب', rx, y + hh + bh * 0.16, Math.round(w * 0.020 * k), '800', '#5b6b7c');
+  arText(ctx, acc.holder, rx, y + hh + bh * 0.35, Math.round(w * 0.028 * k), '700', '#16202e');
+
+  const sepY = y + hh + bh * 0.52;
+  ctx.save();
+  ctx.setLineDash([12, 12]);
+  ctx.strokeStyle = '#e3e8ee';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + pad, sepY);
+  ctx.lineTo(x + w - pad, sepY);
+  ctx.stroke();
+  ctx.restore();
+
+  arText(ctx, acc.label, rx, y + hh + bh * 0.67, Math.round(w * 0.020 * k), '800', '#5b6b7c');
+  numText(ctx, acc.groups.join(' '), rx, y + hh + bh * 0.87, Math.round(w * 0.044 * k), '800', '#0b1f3d', 2.2);
+}
+
+function drawNotice(ctx, cx, y, w, text, size){
+  ctx.font = '800 ' + size + 'px ' + IMG_FONT;
+  const tw = ctx.measureText(text).width;
+  const pw = Math.min(w, tw + size * 2.6);
+  const ph = size * 2.2;
+  const px = cx - pw / 2;
+  roundRect(ctx, px, y, pw, ph, ph / 2);
+  ctx.fillStyle = '#fdf6e3';
+  ctx.fill();
+  ctx.strokeStyle = '#f0e2b6';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const iconR = size * 0.62;
+  ctx.beginPath();
+  ctx.arc(px + pw - size * 1.1, y + ph / 2, iconR, 0, Math.PI * 2);
+  ctx.fillStyle = '#e7b93c';
+  ctx.fill();
+  ctx.direction = 'ltr';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 ' + Math.round(size * 0.78) + 'px ' + IMG_FONT;
+  ctx.fillStyle = '#3b2f07';
+  ctx.fillText('!', px + pw - size * 1.1, y + ph / 2 + 1);
+  arText(ctx, text, px + pw - size * 1.9, y + ph / 2, size, '800', '#8a6d1f');
+}
+
+function slug(s, fallback){
+  const out = String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return out || fallback;
+}
+
+async function buildImage(mode){
+  const W = 1080;
+  const pad = 56;
+  const all = mode === 'all';
+  const list = all ? ACCOUNTS.map((a, i) => i) : [mode];
+  const logos = await Promise.all(list.map(i => loadLogo(ACCOUNTS[i].logo)));
+
+  const headerH = all ? 250 : 330;
+  const cardH = all ? 300 : 600;
+  const gap = all ? 24 : 26;
+  const footH = all ? 170 : 190;
+  const H = pad + headerH + gap + list.length * cardH + (list.length - 1) * gap + gap + footH + Math.round(pad * 0.6);
+
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#f4efec';
+  ctx.fillRect(0, 0, W, H);
+
+  drawHeader(ctx, W, pad, headerH);
+
+  let y = pad + headerH + gap;
+  const cw = W - 2 * pad;
+  list.forEach((i, n) => {
+    drawBankCard(ctx, ACCOUNTS[i], logos[n], pad, y, cw, cardH, all ? 1 : 1.16);
+    y += cardH + gap;
+  });
+
+  drawNotice(ctx, W / 2, y + (all ? 6 : 10), cw, 'يرجى تحديد غرض التحويل عند الإرسال.', all ? 26 : 30);
+  arText(ctx, 'يرجى التأكد من اسم صاحب الحساب قبل التحويل.', W / 2, H - Math.round(pad * 0.75), all ? 26 : 29, '600', '#8b98a6', 'center');
+
+  const acc = all ? null : ACCOUNTS[mode];
+  const title = all ? 'صورة الأربعة بنوك' : 'صورة ' + acc.name;
+  const filename = all ? 'elkorashy-transfer-all-banks.png'
+    : 'elkorashy-transfer-' + slug(acc.en, 'bank-' + (mode + 1)) + '.png';
+  return { canvas: cv, title, filename };
+}
+
+function canvasToBlob(cv){
+  return new Promise(resolve => {
+    if (cv.toBlob) cv.toBlob(b => resolve(b), 'image/png');
+    else resolve(null);
+  });
+}
+
+function openSheet(blob, title, filename){
+  if (sheetUrl) URL.revokeObjectURL(sheetUrl);
+  sheetUrl = URL.createObjectURL(blob);
+  sheetImg.src = sheetUrl;
+  sheetTitle.textContent = title;
+  sheetDl.href = sheetUrl;
+  sheetDl.download = filename;
+  lastFile = new File([blob], filename, { type: 'image/png' });
+  sheetShare.hidden = !(navigator.canShare && navigator.canShare({ files: [lastFile] }));
+  sheetEl.classList.add('show');
+}
+
+function closeSheet(){
+  sheetEl.classList.remove('show');
+}
+
+async function generate(mode, btn){
+  btn.disabled = true;
+  showToast('جارٍ تجهيز الصورة…');
+  try {
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    const out = await buildImage(mode);
+    const blob = await canvasToBlob(out.canvas);
+    if (!blob) throw new Error('no blob');
+    openSheet(blob, out.title, out.filename);
+  } catch (e) {
+    showToast('تعذّر إنشاء الصورة، جرّب تاني');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+imgOneBtn.addEventListener('click', () => generate(active, imgOneBtn));
+imgAllBtn.addEventListener('click', () => generate('all', imgAllBtn));
+document.getElementById('sheetClose').addEventListener('click', closeSheet);
+sheetEl.addEventListener('click', e => { if (e.target === sheetEl) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+sheetShare.addEventListener('click', () => {
+  if (!lastFile) return;
+  navigator.share({ files: [lastFile], title: sheetTitle.textContent }).catch(e => {
+    if (!e || e.name !== 'AbortError') showToast('تعذّرت المشاركة، استخدم تحميل الصورة');
+  });
+});
 
 renderTabs();
 renderCard();
