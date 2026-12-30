@@ -211,6 +211,7 @@ function copyText(text, btn, okLabel){
 }
 
 function renderTabs(){
+  tabsEl.innerHTML = '';
   ACCOUNTS.forEach((acc, i) => {
     const b = el('button', 'tab');
     b.type = 'button';
